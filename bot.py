@@ -3,10 +3,10 @@ import os,time,uuid,json,threading,re
 from datetime import datetime,timezone,timedelta
 from fastapi import FastAPI,Request
 from fastapi.responses import JSONResponse
-from composer import compose
+from composer import compose,consent_ok
 from conversation_handlers import respond,end,norm
 
-app=FastAPI(title='Vera Context Assistant',version='1.0.0')
+app=FastAPI(title='Vera Context Assistant',version='1.1.0')
 START=time.monotonic(); SCOPES=('category','merchant','customer','trigger'); lock=threading.RLock()
 contexts={}; conversations={}; sent=set(); outbound={}; blocked=set(); pauses={}; last_out={}; auto_block={}
 def utc(): return datetime.now(timezone.utc).isoformat().replace('+00:00','Z')
@@ -21,7 +21,7 @@ def healthz():
     with lock: return {'status':'ok','uptime_seconds':int(time.monotonic()-START),'contexts_loaded':{s:sum(1 for sc,_ in contexts if sc==s) for s in SCOPES}}
 @app.get('/v1/metadata')
 def metadata():
-    return {'team_name':os.getenv('TEAM_NAME','Vera Context Assistant'),'team_members':[x.strip() for x in os.getenv('TEAM_MEMBERS','').split(',') if x.strip()],'model':'deterministic context-grounded rules (no external LLM)','approach':'Versioned context store, category-aware composer, urgency and consent routing, deduplication and intent state machine','contact_email':os.getenv('CONTACT_EMAIL',''),'version':'1.0.0','submitted_at':os.getenv('SUBMITTED_AT','')}
+    return {'team_name':os.getenv('TEAM_NAME','Vera Context Assistant'),'team_members':[x.strip() for x in os.getenv('TEAM_MEMBERS','').split(',') if x.strip()],'model':'deterministic context-grounded rules (no external LLM)','approach':'Versioned context store, category-aware composer, urgency and consent routing, deduplication and intent state machine','contact_email':os.getenv('CONTACT_EMAIL',''),'version':'1.1.0','submitted_at':os.getenv('SUBMITTED_AT','')}
 @app.post('/v1/context')
 async def push(request:Request):
     try:
@@ -85,6 +85,7 @@ async def reply(request:Request):
         if recipient in blocked: return end('Recipient opted out.')
         m=get('merchant',mid) or {}; c=get('category',m.get('category_slug')) or {}; u=get('customer',cid) if cid else None; st.update(merchant=m,category=c,customer=u,trigger=get('trigger',st.get('trigger_id')) or st.get('trigger',{}))
         if cid and (not u or u.get('merchant_id')!=mid): return end('Customer context is unavailable or mismatched.')
+        if cid and st.get('trigger') and not consent_ok(st['trigger'],u): return end('Customer consent no longer covers this conversation.')
         result=respond(st,msg)
         if st.get('optout'): blocked.add(recipient)
         if st.get('auto'): auto_block[recipient]=received+timedelta(hours=24)

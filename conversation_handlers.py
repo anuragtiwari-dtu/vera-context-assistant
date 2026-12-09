@@ -39,7 +39,7 @@ def action_draft(c,m,t,msg):
     return f'Here is a draft for review: “Discover the services at {shop}. Message us to check availability.” {offer_proposal(c,m)} Confirm the details before publishing.'
 
 def respond(state,merchant_message):
-    msg=merchant_message.strip(); n=norm(msg); t=state.get('trigger',{}); m=state.get('merchant',{}); c=state.get('category',{}); customer=state.get('customer'); history=state.setdefault('inbound',[]); history.append(n); count=history.count(n); hi=mixed(m,customer) and not bool(re.search(r'\b(yes please|thank you|what is|what are|please send|how much)\b',n));
+    msg=merchant_message.strip(); n=norm(msg); t=state.get('trigger',{}); m=state.get('merchant',{}); c=state.get('category',{}); customer=state.get('customer'); history=state.setdefault('inbound',[]); history.append(n); count=history.count(n); hi=mixed(m,customer,c) and not bool(re.search(r'\b(yes please|thank you|what is|what are|please send|how much)\b',n));
     if is_stop(n): state['optout']=True; return end('Explicit opt-out or refusal; suppress further proactive outreach.')
     if state.get('closed'): return end('Conversation already closed.')
     if is_auto(msg): state['auto']=True; return end('Recognized a high-confidence WhatsApp Business canned reply; no human engagement, closing without wasting a turn.')
@@ -65,4 +65,4 @@ def respond(state,merchant_message):
         return send(action_draft(c,m,t,msg),'Answer the question with the relevant evidence or concrete workflow.')
     if t.get('kind') in ('curious_ask_due','scheduled_recurring','dormant_with_vera'):
         state['drafted']=True; return send(action_draft(c,m,t,msg),'Convert merchant-supplied demand insight into a practical next step.')
-    return send('Aapke liye ek relevant draft bana sakti hoon. YES reply karein.' if hi else 'I can prepare a short draft for your review. Reply YES to see it.','One low-friction clarification, without fabricating missing details.','binary_yes_no')
+    return send('Aapke liye ek relevant draft bana sakti hoon. YES ya STOP reply karein.' if hi else 'I can prepare a short draft for your review. Reply YES to see it or STOP to opt out.','One low-friction clarification, without fabricating missing details.','binary_yes_stop')

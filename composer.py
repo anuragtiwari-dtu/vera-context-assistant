@@ -15,8 +15,9 @@ def offer_proposal(c,m):
     offers=c.get('offer_catalog',[])
     t=next((o.get('title') for o in offers if o.get('type')=='service_at_price' and o.get('title')),None)
     return f'For your approval only: {t}.' if t else 'Agree on service and price before publishing.'
-def mixed(m,customer=None):
-    if customer is not None: return 'hi' in str(customer.get('identity',{}).get('language_pref','')).lower()
+def mixed(m,customer=None,category=None):
+    if category is not None and (category.get('voice') or {}).get('code_mix') not in ('hindi_english_natural','english_primary_some_hindi'): return False
+    if customer is not None: return str(customer.get('identity',{}).get('language_pref','')).lower() in ('hi','hi-en','hinglish','hindi')
     return any(str(x).lower().startswith('hi') for x in m.get('identity',{}).get('languages',[]))
 def item_for(c,p):
     direct=p.get('top_item') or p.get('digest_item') or p.get('item')
@@ -40,7 +41,7 @@ def slots(p):
     v=p.get('available_slots') or p.get('next_session_options') or p.get('slots') or []
     return [s.get('label') or s.get('iso') if isinstance(s,dict) else str(s) for s in v][:2]
 def customer_text(c,m,t,u):
-    p=t.get('payload',{}); k=t.get('kind',''); ident=u.get('identity',{}); name=ident.get('name','there'); shop=m.get('identity',{}).get('name','our team'); hi=mixed(m,u); rel=u.get('relationship',{}); a=active(m); opts=slots(p); opts=[x for x in opts if x]; slot=' / '.join(opts); pref=clean(u.get('preferences',{}).get('preferred_slots','')); cta='binary_yes_no'; next_step='booking'
+    p=t.get('payload',{}); k=t.get('kind',''); ident=u.get('identity',{}); name=ident.get('name','there'); shop=m.get('identity',{}).get('name','our team'); hi=mixed(m,u,c); rel=u.get('relationship',{}); a=active(m); opts=slots(p); opts=[x for x in opts if x]; slot=' / '.join(opts); pref=clean(u.get('preferences',{}).get('preferred_slots','')); cta='binary_yes_stop'; next_step='booking'
     if k in ('recall_due','customer_recall_due'):
         service=clean(p.get('service_due') or 'follow-up visit'); due=date(p.get('due_date')); body=f'Your {service} recall'+(f' is due {due}' if due else ' reminder is here')+'.';
         if a and 'cleaning' in service.lower() and 'cleaning' in a.lower(): body+=f' {a}.'
@@ -60,9 +61,9 @@ def customer_text(c,m,t,u):
     else: body='We have a follow-up update for you and can check the details before arranging your next visit.'
     if pref and not slot and next_step=='booking': body+=f' We can check {pref} availability.'
     if len(opts)>1: tail='Kaunsa slot convenient hai? Reply 1 ya 2.' if hi else 'Reply 1 or 2 for your preferred slot.'; cta='multi_choice_slot'
-    elif next_step=='confirmation': tail='Confirm karne ke liye YES reply karein.' if hi else 'Reply YES to confirm.'
-    elif next_step=='refill': tail='Refill check ke liye YES reply karein.' if hi else 'Reply YES for a refill check.'
-    else: tail='Aage badhne ke liye YES reply karein.' if hi else 'Reply YES to arrange the next step.'
+    elif next_step=='confirmation': tail='Confirm karne ke liye YES, reminders band karne ke liye STOP.' if hi else 'Reply YES to confirm or STOP to opt out.'
+    elif next_step=='refill': tail='Refill check ke liye YES, reminders band karne ke liye STOP.' if hi else 'Reply YES for a refill check or STOP to opt out.'
+    else: tail='Aage badhne ke liye YES, reminders band karne ke liye STOP.' if hi else 'Reply YES to arrange the next step or STOP to opt out.'
     return f'Hi {name}, {shop} here. {body} {tail}',cta
 
 # Category-specific practical actions; these are proposals, never claims of completed external work.
@@ -78,7 +79,7 @@ def planning(topic,m,c):
 
 def compose(category,merchant,trigger,customer=None):
     c,m,t,u=category or {},merchant or {},trigger or {},customer
-    k=t.get('kind','update'); p=t.get('payload') or {}; identity=m.get('identity',{}); slug=c.get('slug',m.get('category_slug','')); hi=mixed(m); owner=identity.get('owner_first_name'); shop=identity.get('name','your business'); loc=identity.get('locality') or identity.get('city'); name=(f'Dr. {owner}' if slug=='dentists' else owner) if owner else shop; perf=m.get('performance',{}); peer=c.get('peer_stats',{}); agg=m.get('customer_aggregate',{}); a=active(m); anchor=metric_anchor(m); action=ACTIONS.get(slug,'a business update'); cta='binary_yes_no'; fact=''; task=''; custom_tail=''; rationale=''; scope=t.get('scope','customer' if u else 'merchant')
+    k=t.get('kind','update'); p=t.get('payload') or {}; identity=m.get('identity',{}); slug=c.get('slug',m.get('category_slug','')); hi=mixed(m,category=c); owner=identity.get('owner_first_name'); shop=identity.get('name','your business'); loc=identity.get('locality') or identity.get('city'); name=(f'Dr. {owner}' if slug=='dentists' else owner) if owner else shop; perf=m.get('performance',{}); peer=c.get('peer_stats',{}); agg=m.get('customer_aggregate',{}); a=active(m); anchor=metric_anchor(m); action=ACTIONS.get(slug,'a business update'); cta='binary_yes_stop'; fact=''; task=''; custom_tail=''; rationale=''; scope=t.get('scope','customer' if u else 'merchant')
     key=t.get('suppression_key') or f"{k}:{m.get('merchant_id','')}:{t.get('id','')}"
     if scope=='customer' or u is not None:
         if not consent_ok(t,u): return {'body':'','cta':'none','send_as':'merchant_on_behalf','suppression_key':key,'rationale':'WITHHELD: no matching customer consent, customer context or merchant relationship.'}
@@ -100,7 +101,7 @@ def compose(category,merchant,trigger,customer=None):
             if agg.get('high_risk_adult_count') is not None and 'high_risk' in str(item.get('patient_segment','')): fact+=f" Your records include {agg['high_risk_adult_count']} high-risk adults."
             elif anchor: fact+=f' Your listing logged {anchor}.'
             task='a short evidence summary and practical next steps'
-        cta='open_ended' if k=='research_digest' else 'binary_yes_no'
+        cta='open_ended' if k=='research_digest' else 'binary_yes_stop'
     elif k in ('perf_dip','perf_spike','seasonal_perf_dip'):
         metric=p.get('metric'); deltas=perf.get('delta_7d',{}); direction=-1 if 'dip' in k else 1
         if not metric:
@@ -123,7 +124,10 @@ def compose(category,merchant,trigger,customer=None):
     elif k in ('festival_upcoming','ipl_match_today','local_news_event','weather_heatwave','category_seasonal','category_trend_movement','competitor_opened'):
         if k=='festival_upcoming': fact=f"{p.get('festival','The upcoming seasonal event')}"+(f" is on {date(p.get('date'))}" if p.get('date') else ' is flagged for planning')+'.'; task=f'a calendar and {action}'
         elif k=='ipl_match_today': fact=f"{p.get('match','The match')}"+(f" at {p['venue']}" if p.get('venue') else '')+(f" on {p['match_time_iso'][:10]} at {p['match_time_iso'][11:16]}" if p.get('match_time_iso') else '')+'.'; fact+= ' This is a weekend match, so test takeaway demand rather than assume extra dine-in.' if p.get('is_weeknight') is False else ''; task='a match-day menu draft without inventing a discount'
-        elif k=='competitor_opened': fact=(f"{p['competitor_name']} opened"+(f" {p['distance_km']} km away" if p.get('distance_km') is not None else '')+(f" with {p['their_offer']}" if p.get('their_offer') else '')+'.') if p.get('competitor_name') else 'A competitor-opening alert is present, but the competitor details are not supplied.'; task='a listing comparison and a way to differentiate without a price war'
+        elif k=='competitor_opened':
+            fact=(f"{p['competitor_name']} opened"+(f" {p['distance_km']} km away" if p.get('distance_km') is not None else '')+(f" with {p['their_offer']}" if p.get('their_offer') else '')+'.') if p.get('competitor_name') else 'A competitor-opening alert is present, but the competitor details are not supplied.';
+            if not p.get('competitor_name') and perf.get('window_days')==30 and isinstance(perf.get('calls'),(int,float)) and isinstance(peer.get('avg_calls_30d'),(int,float)): fact+=f" Your last 30 days: {perf['calls']:,} calls vs category average {peer['avg_calls_30d']:,}."
+            task='a listing comparison and a way to differentiate without a price war'
         elif k=='category_seasonal': fact=f"The {clean(p.get('season','seasonal'))} category update"+(': '+', '.join(re.sub(r'_([+-]\d+)$',r' \1%',clean(x).replace(' ','_')).replace('_',' ') for x in p['trends']) if p.get('trends') else ' flags a demand shift')+'.'; task='a shelf-priority checklist with stock and expiry checks' if slug=='pharmacies' else f'a seasonal {action}'
         else:
             sig=p.get('trend') or p.get('trend_signal') or p; query=sig.get('query') or sig.get('headline') or sig.get('event') or sig.get('title') or clean(k); delta=sig.get('delta_yoy'); fact=f'Category alert: {query}'+(f" ({pct(delta)} {'up' if delta>0 else 'down'} year-on-year)" if isinstance(delta,(int,float)) else '')+'.'; task=f'a timely {action}'
@@ -141,9 +145,9 @@ def compose(category,merchant,trigger,customer=None):
         fact=f'Your listing logged {anchor}.' if anchor else f'An update is flagged for {shop}.'; task=f'a check of {clean(k)} and the relevant account details'
     if not custom_tail:
         if cta=='open_ended': custom_tail=(f'{task.capitalize()} chahiye?' if hi else f'Want {task}?')
-        else: custom_tail=(f'Main {task} draft karun? YES reply karein.' if hi else f'Reply YES for {task}.')
+        else: custom_tail=(f'Main {task} draft karun? YES reply karein.' if hi else f'Reply YES for {task} or STOP to opt out.')
     # Avoid a second question when the action is binary.
-    if cta=='binary_yes_no' and hi: custom_tail=f'{task.capitalize()} ke liye YES reply karein.'
+    if cta=='binary_yes_stop' and hi: custom_tail=f'{task.capitalize()} ke liye YES, messages band karne ke liye STOP.'
     body=f'{name}, {fact.strip()} {custom_tail}'.strip()
     rationale=f'{k}: {"trigger details and " if not p.get("placeholder") else "placeholder trigger; no invented event; "}current {slug or "category"} context, merchant facts and {"Hindi-English" if hi else "English"} language; one {cta} CTA.'
     return {'body':body,'cta':cta,'send_as':'vera','suppression_key':key,'rationale':rationale}
